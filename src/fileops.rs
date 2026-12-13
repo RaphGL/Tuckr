@@ -969,7 +969,8 @@ mod tests {
             true,
             false,
             true,
-        ).unwrap();
+        )
+        .unwrap();
 
         assert!(groupis_cmd(&ctx, &[testfile.to_str().unwrap().into()]).is_ok());
 

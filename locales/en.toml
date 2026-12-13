@@ -55,6 +55,12 @@ group_contains_invalid_char = "group `%{group}` contains an invalid character: `
 group_name_is_invalid = "`%{group}` is an invalid group name"
 group_contains_control_chars = "group `%{group}` contains control characters"
 
+failed_to_run_hook = "Failed to run hook `%{path}`: %{err}"
+check_hook_interpreter_exists = "Check that the hook and its interpreter exist."
+failed_to_enter_hook_directory = "Failed to enter hook directory `%{path}`: %{err}"
+failed_to_read_hook_directory = "Failed to read hook directory `%{path}`: %{err}"
+failed_to_read_entry = "Failed to read entry in `%{path}`: %{err}"
+
 [dry-run]
 ignoring_x_already_exists = "ignoring `%{x}` as it already exists"
 symlinking_x_to_y = "symlinking `%{x}` to `%{y}`"
