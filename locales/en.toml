@@ -55,6 +55,22 @@ group_contains_invalid_char = "group `%{group}` contains an invalid character: `
 group_name_is_invalid = "`%{group}` is an invalid group name"
 group_contains_control_chars = "group `%{group}` contains control characters"
 
+failed_to_read_directory = "Failed to read directory `%{path}`: %{err}"
+
+failed_to_inspect = "Failed to inspect `%{path}`: %{err}"
+failed_to_create_backup_directory = "Failed to create backup directory `%{path}`: %{err}"
+failed_to_back_up = "Failed to back up `%{path}`: %{err}"
+failed_to_restore = "Failed to restore `%{path}`; original remains at `%{backup}`: %{err}"
+failed_to_move = "Failed to move `%{src}` to `%{dst}`: %{err}"
+failed_to_remove_backup = "Failed to remove backup `%{path}`: %{err}"
+failed_to_remove = "Failed to remove `%{path}`: %{err}"
+
+failed_to_read_symlink = "Failed to read symlink `%{path}`: %{err}"
+failed_to_symlink = "Failed to symlink `%{src}` to `%{dst}`: %{err}"
+cannot_symlink_destination_exists = "Cannot symlink `%{path}`: destination already exists"
+failed_to_remove_symlink = "Failed to remove symlink `%{path}`: %{err}"
+failed_to_create_directory = "Failed to create directory `%{path}`: %{err}"
+
 [dry-run]
 ignoring_x_already_exists = "ignoring `%{x}` as it already exists"
 symlinking_x_to_y = "symlinking `%{x}` to `%{y}`"

@@ -100,42 +100,61 @@ fn is_ignored_file(file: impl AsRef<Path>) -> bool {
 
 pub struct DirWalk {
     queue: Vec<path::PathBuf>,
+    error: Option<String>,
 }
 
 impl DirWalk {
     pub fn new(dir_path: impl AsRef<Path>) -> Self {
-        let dir_path = dir_path.as_ref();
-        let dir = fs::read_dir(dir_path).unwrap_or_else(|_| {
-            panic!(
-                "{}",
-                t!("errors.x_doesnt_exist", x = dir_path.to_str().unwrap())
-            )
-        });
+        let mut walk = Self {
+            queue: Vec::new(),
+            error: None,
+        };
+        walk.read_directory(dir_path.as_ref());
+        walk
+    }
 
-        Self {
-            queue: dir.map(|f| f.unwrap().path()).collect(),
+    fn read_directory(&mut self, path: &Path) {
+        let result = (|| -> std::io::Result<()> {
+            for entry in fs::read_dir(path)? {
+                self.queue.push(entry?.path());
+            }
+            Ok(())
+        })();
+        if let Err(err) = result {
+            self.error = Some(
+                t!(
+                    "errors.failed_to_read_directory",
+                    path = path.display(),
+                    err = err
+                )
+                .into_owned(),
+            );
         }
     }
 }
 
 impl Iterator for DirWalk {
-    type Item = path::PathBuf;
+    type Item = Result<path::PathBuf, String>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let curr_file = self.queue.pop()?;
-
-        if is_ignored_file(&curr_file) {
-            return self.next();
+        if let Some(error) = self.error.take() {
+            self.queue.clear();
+            return Some(Err(error));
         }
-
-        if curr_file.is_dir() {
-            for file in fs::read_dir(&curr_file).unwrap() {
-                let file = file.unwrap();
-                self.queue.push(file.path());
+        loop {
+            let curr_file = self.queue.pop()?;
+            if is_ignored_file(&curr_file) {
+                continue;
             }
+            if curr_file.is_dir() {
+                self.read_directory(&curr_file);
+                if let Some(error) = self.error.take() {
+                    self.queue.clear();
+                    return Some(Err(error));
+                }
+            }
+            return Some(Ok(curr_file));
         }
-
-        Some(curr_file)
     }
 }
 
@@ -280,6 +299,10 @@ pub fn push_cmd(
         }
 
         for f in DirWalk::new(file) {
+            let f = f.map_err(|err| {
+                eprintln!("{err}");
+                ExitCode::FAILURE
+            })?;
             if f.is_dir() {
                 continue;
             }
@@ -384,6 +407,10 @@ pub fn pop_cmd(
 
         // if not delete then we move all dotfiles back to $HOME when popping the group
         for file in DirWalk::new(&group_path) {
+            let file = file.map_err(|err| {
+                eprintln!("{err}");
+                ExitCode::FAILURE
+            })?;
             let orig_path = dotfiles::Dotfile::try_from(file.clone())
                 .unwrap()
                 .to_target_path()
@@ -685,6 +712,10 @@ pub fn from_stow_cmd(ctx: &Context, stow_path: Option<String>) -> Result<(), Exi
     init_cmd(&temp_ctx)?;
 
     for file in DirWalk::new(&stow_path) {
+        let file = file.map_err(|err| {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        })?;
         if ctx.dry_run && file.as_os_str().to_str().unwrap().contains("dot-") {
             eprintln!("Converting `dot-` to `.` in file path `{}`", file.display());
         }
@@ -769,6 +800,38 @@ pub fn from_stow_cmd(ctx: &Context, stow_path: Option<String>) -> Result<(), Exi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walk_reports_missing_directory() {
+        let path = std::env::temp_dir().join(format!("tuckr-missing-walk-{}", std::process::id()));
+        let error = DirWalk::new(&path).next().unwrap().unwrap_err();
+        assert!(error.contains(&path.display().to_string()), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_does_not_yield_unreadable_directory_or_later_entries() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("tuckr-unreadable-walk-{}", std::process::id()));
+        let unreadable = root.join("unreadable");
+        fs::create_dir_all(&unreadable).unwrap();
+        fs::write(root.join("sibling"), "content").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+
+        if fs::read_dir(&unreadable).is_err() {
+            let mut walk = DirWalk::new(&root);
+            walk.queue.retain(|path| path != &unreadable);
+            walk.queue.push(unreadable.clone());
+            let error = walk.next().unwrap().unwrap_err();
+            assert!(error.contains(&unreadable.display().to_string()), "{error}");
+            assert!(walk.next().is_none());
+        }
+
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[must_use = "must be used before every test is conducted"]
     struct FileopsTest {
@@ -969,7 +1032,8 @@ mod tests {
             true,
             false,
             true,
-        ).unwrap();
+        )
+        .unwrap();
 
         assert!(groupis_cmd(&ctx, &[testfile.to_str().unwrap().into()]).is_ok());
 
