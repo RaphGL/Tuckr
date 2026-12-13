@@ -55,6 +55,8 @@ group_contains_invalid_char = "group `%{group}` contains an invalid character: `
 group_name_is_invalid = "`%{group}` is an invalid group name"
 group_contains_control_chars = "group `%{group}` contains control characters"
 
+failed_to_read_directory = "Failed to read directory `%{path}`: %{err}"
+
 [dry-run]
 ignoring_x_already_exists = "ignoring `%{x}` as it already exists"
 symlinking_x_to_y = "symlinking `%{x}` to `%{y}`"

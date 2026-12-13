@@ -200,8 +200,14 @@ impl<'a> SymlinkHandler<'a> {
 
         // iterates over every file inside dotfiles/Config and determines their symlink status
         for f in fileops::DirWalk::new(configs_dir) {
+            let f = match f.and_then(Dotfile::try_from) {
+                Ok(f) => f,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return false;
+                }
+            };
             // skip group directories otherwise it would try to link dotfiles/Configs/Groups to the users home
-            let f = Dotfile::try_from(f).unwrap();
             if f.path == f.group_path {
                 continue;
             }
@@ -419,11 +425,11 @@ impl<'a> SymlinkHandler<'a> {
     }
 
     /// Symlinks all the files of a group to the user's $TUCKR_TARGET
-    fn add(&mut self, dry_run: bool, only_files: bool, group: &str) {
+    fn add(&mut self, dry_run: bool, only_files: bool, group: &str) -> Result<(), ExitCode> {
         let Some(mut groups) =
             self.get_related_conditional_groups(group, SymlinkType::NotSymlinked.into(), false)
         else {
-            return;
+            return Ok(());
         };
 
         let mut removed_files = HashSet::new();
@@ -440,6 +446,13 @@ impl<'a> SymlinkHandler<'a> {
             let group = Dotfile::try_from(self.dotfiles_dir.join("Configs").join(group)).unwrap();
             if group.path.exists() {
                 for f in group.try_iter().unwrap() {
+                    let f = match f {
+                        Ok(f) => f,
+                        Err(err) => {
+                            eprintln!("{err}");
+                            return Err(ExitCode::FAILURE);
+                        }
+                    };
                     let f_target = f.to_target_path().unwrap();
 
                     // if there's a symlink in this path or its parents, we take it and put it in the "to be removed" bucket
@@ -474,6 +487,10 @@ impl<'a> SymlinkHandler<'a> {
             .unwrap();
 
             for file in fileops::DirWalk::new(&file.group_path) {
+                let file = file.map_err(|err| {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                })?;
                 let Ok(dotfile) = Dotfile::try_from(file) else {
                     continue;
                 };
@@ -503,14 +520,15 @@ impl<'a> SymlinkHandler<'a> {
         self.symlinked
             .insert(group.into(), group_only_added_files.into_iter().collect());
         self.not_symlinked.remove(group);
+        Ok(())
     }
 
     /// Deletes symlinks from $TUCKR_TARGET if they're owned by dotfiles dir
-    fn remove(&self, dry_run: bool, group: &str) {
+    fn remove(&self, dry_run: bool, group: &str) -> Result<(), ExitCode> {
         let Some(groups) =
             self.get_related_conditional_groups(group, SymlinkType::Symlinked.into(), false)
         else {
-            return;
+            return Ok(());
         };
 
         for group in groups {
@@ -521,11 +539,15 @@ impl<'a> SymlinkHandler<'a> {
                 continue;
             }
 
-            group
-                .try_iter()
-                .unwrap()
-                .for_each(|f| remove_symlink(dry_run, &f.path));
+            for file in group.try_iter().unwrap() {
+                let file = file.map_err(|err| {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                })?;
+                remove_symlink(dry_run, &file.path);
+            }
         }
+        Ok(())
     }
 }
 
@@ -587,9 +609,9 @@ pub fn add_cmd(
         only_files: bool,
         force: bool,
         adopt: bool,
-    ) {
+    ) -> Result<(), ExitCode> {
         if exclude.contains(group) {
-            return;
+            return Ok(());
         }
 
         fn remove_files_and_decide_if_adopt(
@@ -654,7 +676,7 @@ pub fn add_cmd(
         let not_symlinked_groups: Vec<_> = sym.not_symlinked.clone().into_keys().collect();
         for group in not_symlinked_groups {
             if dotfiles::group_is_valid_target(&group, &ctx.custom_targets) {
-                add_group(ctx, &mut sym, &group, exclude, only_files, force, adopt);
+                add_group(ctx, &mut sym, &group, exclude, only_files, force, adopt)?;
             }
         }
     } else {
@@ -687,11 +709,13 @@ pub fn add_cmd(
         };
 
         for group in groups {
-            add_group(ctx, &mut sym, &group, exclude, only_files, force, adopt);
+            add_group(ctx, &mut sym, &group, exclude, only_files, force, adopt)?;
         }
     }
 
-    sym.validate();
+    if !sym.validate() {
+        return Err(ExitCode::FAILURE);
+    }
     let potential_conflicts = sym.get_conflicts_in_cache();
 
     if !potential_conflicts.is_empty() {
@@ -730,7 +754,7 @@ pub fn remove_cmd(ctx: &Context, groups: &[String], exclude: &[String]) -> Resul
             if exclude.contains(group) {
                 continue;
             }
-            sym.remove(ctx.dry_run, group);
+            sym.remove(ctx.dry_run, group)?;
         }
         return Ok(());
     }
@@ -758,7 +782,7 @@ pub fn remove_cmd(ctx: &Context, groups: &[String], exclude: &[String]) -> Resul
         if exclude.contains(group) {
             continue;
         }
-        sym.remove(ctx.dry_run, group);
+        sym.remove(ctx.dry_run, group)?;
     }
 
     Ok(())
