@@ -1,11 +1,6 @@
 #![cfg(unix)]
 
-use std::{
-    fs,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    path::PathBuf,
-    process::Command,
-};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 struct Fixture(PathBuf);
 impl Fixture {
