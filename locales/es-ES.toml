@@ -65,6 +65,12 @@ failed_to_move = "No se pudo mover `%{src}` a `%{dst}`: %{err}"
 failed_to_remove_backup = "No se pudo eliminar la copia de seguridad `%{path}`: %{err}"
 failed_to_remove = "No se pudo eliminar `%{path}`: %{err}"
 
+failed_to_read_symlink = "No se pudo leer el enlace simbólico `%{path}`: %{err}"
+failed_to_symlink = "No se pudo crear el enlace simbólico de `%{src}` a `%{dst}`: %{err}"
+cannot_symlink_destination_exists = "No se puede crear el enlace simbólico `%{path}`: el destino ya existe"
+failed_to_remove_symlink = "No se pudo eliminar el enlace simbólico `%{path}`: %{err}"
+failed_to_create_directory = "No se pudo crear el directorio `%{path}`: %{err}"
+
 [dry-run]
 ignoring_x_already_exists = "Ignorando `%{x}` porque ya existe"
 symlinking_x_to_y = "Enlazando `%{x}` a `%{y}`"

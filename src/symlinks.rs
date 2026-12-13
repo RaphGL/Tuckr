@@ -23,16 +23,54 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tabled::{Table, Tabled};
 
-fn symlink_file(dry_run: bool, f: PathBuf) {
+// Two paths name the same directory entry when the file names match and
+// their parents canonicalize to the same directory. This deliberately does
+// not compare where a symlink points: it answers "is this the same slot in
+// the same directory", which is what conflict detection needs, even when
+// one side is reached through a symlinked parent directory.
+fn same_directory_entry(a: &Path, b: &Path) -> bool {
+    a.file_name() == b.file_name()
+        && matches!(
+            (a.parent().and_then(|p| p.canonicalize().ok()), b.parent().and_then(|p| p.canonicalize().ok())),
+            (Some(a_parent), Some(b_parent)) if a_parent == b_parent
+        )
+}
+
+fn symlink_file(dry_run: bool, f: PathBuf) -> Result<(), ExitCode> {
     match Dotfile::try_from(f.clone()) {
         Ok(group) => {
             let target_path = match group.to_target_path() {
                 Ok(t) => t,
                 Err(err) => {
                     eprintln!("{err}");
-                    return;
+                    return Err(ExitCode::FAILURE);
                 }
             };
+
+            if target_path.is_symlink() && !target_path.exists() {
+                let link = fs::read_link(&target_path).map_err(|err| {
+                    eprintln!(
+                        "{}",
+                        t!(
+                            "errors.failed_to_read_symlink",
+                            path = target_path.display(),
+                            err = err
+                        )
+                    );
+                    ExitCode::FAILURE
+                })?;
+                if link != f && !same_directory_entry(&target_path, &f) {
+                    eprintln!(
+                        "{}",
+                        t!(
+                            "errors.cannot_symlink_destination_exists",
+                            path = target_path.display()
+                        )
+                    );
+                    return Err(ExitCode::FAILURE);
+                }
+                return Ok(());
+            }
 
             if target_path.exists() {
                 if dry_run {
@@ -45,7 +83,7 @@ fn symlink_file(dry_run: bool, f: PathBuf) {
                         .yellow()
                     );
                 }
-                return;
+                return Ok(());
             }
 
             if dry_run {
@@ -57,21 +95,21 @@ fn symlink_file(dry_run: bool, f: PathBuf) {
                         y = target_path.display()
                     )
                 );
-                return;
+                return Ok(());
             }
 
             let result = {
                 #[cfg(target_family = "unix")]
                 {
-                    std::os::unix::fs::symlink(f, target_path)
+                    std::os::unix::fs::symlink(&f, &target_path)
                 }
 
                 #[cfg(target_family = "windows")]
                 {
                     if f.is_dir() {
-                        std::os::windows::fs::symlink_dir(f, target_path)
+                        std::os::windows::fs::symlink_dir(&f, &target_path)
                     } else {
-                        std::os::windows::fs::symlink_file(f, target_path)
+                        std::os::windows::fs::symlink_file(&f, &target_path)
                     }
                 }
             };
@@ -80,50 +118,76 @@ fn symlink_file(dry_run: bool, f: PathBuf) {
                 eprintln!(
                     "{}",
                     t!(
-                        "errors.failed_to_symlink_x",
-                        groupname = group.group_name,
-                        err_msg = err.red()
+                        "errors.failed_to_symlink",
+                        src = f.display(),
+                        dst = target_path.display(),
+                        err = err
                     )
                 );
+                return Err(ExitCode::FAILURE);
             }
         }
 
         Err(err) => {
             eprintln!("{err}");
-            eprintln!(
-                "{}",
-                t!("errors.failed_to_link_file", file = f.to_str().unwrap())
-            );
+            eprintln!("{}", t!("errors.failed_to_link_file", file = f.display()));
+            return Err(ExitCode::FAILURE);
         }
     }
+    Ok(())
 }
 
-fn remove_symlink(dry_run: bool, file: &Path) {
-    let dotfile = Dotfile::try_from(file.to_path_buf()).unwrap();
-    let target_dotfile = dotfile.to_target_path().unwrap();
-    let Ok(linked) = fs::read_link(&target_dotfile) else {
-        return;
+fn remove_symlink(dry_run: bool, file: &Path) -> Result<(), ExitCode> {
+    let dotfile = Dotfile::try_from(file.to_path_buf()).map_err(|err| {
+        eprintln!("{err}");
+        ExitCode::FAILURE
+    })?;
+    let target_dotfile = dotfile.to_target_path().map_err(|err| {
+        eprintln!("{err}");
+        ExitCode::FAILURE
+    })?;
+    let linked = match fs::read_link(&target_dotfile) {
+        Ok(link) => link,
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                || err.kind() == std::io::ErrorKind::InvalidInput =>
+        {
+            return Ok(());
+        }
+        Err(err) => {
+            eprintln!(
+                "{}",
+                t!(
+                    "errors.failed_to_read_symlink",
+                    path = target_dotfile.display(),
+                    err = err
+                )
+            );
+            return Err(ExitCode::FAILURE);
+        }
     };
 
     if dotfile.path != linked {
-        return;
+        return Ok(());
     }
-
     if dry_run {
         eprintln!(
             "{}",
             t!("dry-run.removing_x", x = target_dotfile.display()).red()
         );
-        return;
+        return Ok(());
     }
-
-    if target_dotfile.is_dir() {
-        fs::remove_dir_all(&target_dotfile).unwrap();
-    } else {
-        fs::remove_file(&target_dotfile)
-            .map_err(|err| format!("error with path `{}`: {err}", target_dotfile.display()))
-            .unwrap();
-    }
+    fs::remove_file(&target_dotfile).map_err(|err| {
+        eprintln!(
+            "{}",
+            t!(
+                "errors.failed_to_remove_symlink",
+                path = target_dotfile.display(),
+                err = err
+            )
+        );
+        ExitCode::FAILURE
+    })
 }
 
 #[enumflags2::bitflags]
@@ -198,16 +262,21 @@ impl<'a> SymlinkHandler<'a> {
             return false;
         }
 
-        // iterates over every file inside dotfiles/Config and determines their symlink status
-        for f in fileops::DirWalk::new(configs_dir) {
-            let f = match f.and_then(Dotfile::try_from) {
+        for f in fileops::DirWalk::new(&configs_dir) {
+            let f = match f {
+                Ok(path) => path,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return false;
+                }
+            };
+            let f = match Dotfile::try_from(f) {
                 Ok(f) => f,
                 Err(err) => {
                     eprintln!("{err}");
                     return false;
                 }
             };
-            // skip group directories otherwise it would try to link dotfiles/Configs/Groups to the users home
             if f.path == f.group_path {
                 continue;
             }
@@ -221,15 +290,22 @@ impl<'a> SymlinkHandler<'a> {
             };
 
             if target.is_symlink() {
-                let link = match fs::read_link(target) {
+                let link = match fs::read_link(&target) {
                     Ok(link) => link,
                     Err(err) => {
-                        eprintln!("{err}");
-                        continue;
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_read_symlink",
+                                path = target.display(),
+                                err = err
+                            )
+                        );
+                        return false;
                     }
                 };
 
-                if link == f.path {
+                if link == f.path || same_directory_entry(&target, &f.path) {
                     self.symlinked.entry(f.group_name.clone()).or_default();
 
                     let group = self.symlinked.get_mut(&f.group_name).unwrap();
@@ -295,11 +371,7 @@ impl<'a> SymlinkHandler<'a> {
         canonicalize_groups(&mut self.not_owned);
 
         fn remove_empty_groups(group_type: &mut HashCache) {
-            *group_type = group_type
-                .iter()
-                .filter(|(_, v)| !v.is_empty())
-                .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                .collect()
+            group_type.retain(|_, files| !files.is_empty());
         }
 
         remove_empty_groups(&mut self.symlinked);
@@ -415,7 +487,8 @@ impl<'a> SymlinkHandler<'a> {
                 let not_same_base_group = dotfiles::group_without_target(&file.group_name)
                     != dotfiles::group_without_target(&dotfile.group_name);
 
-                if dotfile.path != file.path && target_has_higher_priority && not_same_base_group {
+                if dotfile.path != file.path && (not_same_base_group || !target_has_higher_priority)
+                {
                     curr_entry.insert(file.clone());
                 }
             }
@@ -445,21 +518,37 @@ impl<'a> SymlinkHandler<'a> {
             let group = &groups[idx];
             let group = Dotfile::try_from(self.dotfiles_dir.join("Configs").join(group)).unwrap();
             if group.path.exists() {
-                for f in group.try_iter().unwrap() {
-                    let f = match f {
-                        Ok(f) => f,
-                        Err(err) => {
-                            eprintln!("{err}");
-                            return Err(ExitCode::FAILURE);
-                        }
-                    };
-                    let f_target = f.to_target_path().unwrap();
+                for f in group.try_iter().map_err(|err| {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                })? {
+                    let f = f.map_err(|err| {
+                        eprintln!("{err}");
+                        ExitCode::FAILURE
+                    })?;
+                    let f_target = f.to_target_path().map_err(|err| {
+                        eprintln!("{err}");
+                        ExitCode::FAILURE
+                    })?;
 
                     // if there's a symlink in this path or its parents, we take it and put it in the "to be removed" bucket
                     // it will later be readded after the parents dirs are created,
                     // so that the groups are all contained in the same parent directory
                     if let Some(dotfile) = dotfiles::get_dotfile_from_path(&f_target) {
-                        removed_files.insert(dotfile);
+                        let already_deployed = dotfile.group_path == f.group_path
+                            && f.path
+                                .strip_prefix(&dotfile.path)
+                                .ok()
+                                .is_some_and(|suffix| {
+                                    suffix.as_os_str().is_empty()
+                                        || dotfile
+                                            .to_target_path()
+                                            .ok()
+                                            .is_some_and(|target| target.join(suffix) == f_target)
+                                });
+                        if !already_deployed && dotfile.path.is_dir() {
+                            removed_files.insert(dotfile);
+                        }
                     }
                     added_files.insert(f);
                 }
@@ -475,29 +564,52 @@ impl<'a> SymlinkHandler<'a> {
 
         let group_only_added_files = added_files.clone();
 
+        let mut scanned_groups: HashSet<PathBuf> = HashSet::new();
         for file in &removed_files {
-            remove_symlink(dry_run, &file.path);
+            remove_symlink(dry_run, &file.path)?;
 
             let target_path = file.to_target_path().unwrap();
-            fs::create_dir_all(if file.path.is_file() {
+            let directory = if file.path.is_file() {
                 target_path.parent().unwrap()
             } else {
                 &target_path
-            })
-            .unwrap();
-
-            for file in fileops::DirWalk::new(&file.group_path) {
-                let file = file.map_err(|err| {
-                    eprintln!("{err}");
+            };
+            if !dry_run {
+                fs::create_dir_all(directory).map_err(|err| {
+                    eprintln!(
+                        "{}",
+                        t!(
+                            "errors.failed_to_create_directory",
+                            path = directory.display(),
+                            err = err
+                        )
+                    );
                     ExitCode::FAILURE
                 })?;
-                let Ok(dotfile) = Dotfile::try_from(file) else {
-                    continue;
-                };
-                added_files.insert(dotfile);
+                scanned_groups.retain(|group| {
+                    !group.starts_with(&target_path)
+                        && !target_path.starts_with(group)
+                        && !group.starts_with(directory)
+                        && !directory.starts_with(group)
+                });
+            }
+
+            if scanned_groups.insert(file.group_path.clone()) {
+                for file in fileops::DirWalk::new(&file.group_path) {
+                    let file = file.map_err(|err| {
+                        eprintln!("{err}");
+                        ExitCode::FAILURE
+                    })?;
+                    let Ok(dotfile) = Dotfile::try_from(file) else {
+                        continue;
+                    };
+                    added_files.insert(dotfile);
+                }
             }
         }
 
+        let mut added_files: Vec<_> = added_files.into_iter().collect();
+        added_files.sort_unstable_by_key(|file| file.path.components().count());
         for file in added_files {
             if only_files {
                 if file.path.is_dir() {
@@ -508,12 +620,22 @@ impl<'a> SymlinkHandler<'a> {
                 let f_target = file.to_target_path().unwrap();
                 let target_parent = f_target.parent().unwrap();
 
-                if !target_parent.exists() {
-                    fs::create_dir_all(target_parent).unwrap();
+                if !target_parent.exists() && !dry_run {
+                    fs::create_dir_all(target_parent).map_err(|err| {
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_create_directory",
+                                path = target_parent.display(),
+                                err = err
+                            )
+                        );
+                        ExitCode::FAILURE
+                    })?;
                 }
             }
 
-            symlink_file(dry_run, file.path);
+            symlink_file(dry_run, file.path)?;
         }
 
         // we have to update the cache to reflect the new state
@@ -539,12 +661,15 @@ impl<'a> SymlinkHandler<'a> {
                 continue;
             }
 
-            for file in group.try_iter().unwrap() {
+            for file in group.try_iter().map_err(|err| {
+                eprintln!("{err}");
+                ExitCode::FAILURE
+            })? {
                 let file = file.map_err(|err| {
                     eprintln!("{err}");
                     ExitCode::FAILURE
                 })?;
-                remove_symlink(dry_run, &file.path);
+                remove_symlink(dry_run, &file.path)?;
             }
         }
         Ok(())
@@ -752,18 +877,16 @@ pub fn add_cmd(
                     })?;
                 }
 
-                if adopt {
-                    if dry_run {
-                        eprintln!(
-                            "{}",
-                            t!(
-                                "dry-run.moving_x_to_y",
-                                x = target_file.display(),
-                                y = file.path.display()
-                            )
-                            .yellow()
-                        );
-                    }
+                if adopt && dry_run {
+                    eprintln!(
+                        "{}",
+                        t!(
+                            "dry-run.moving_x_to_y",
+                            x = target_file.display(),
+                            y = file.path.display()
+                        )
+                        .yellow()
+                    );
                 }
             }
             Ok(())

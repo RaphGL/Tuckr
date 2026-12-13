@@ -64,6 +64,12 @@ failed_to_move = "Não foi possível mover `%{src}` para `%{dst}`: %{err}"
 failed_to_remove_backup = "Não foi possível remover o backup `%{path}`: %{err}"
 failed_to_remove = "Não foi possível remover `%{path}`: %{err}"
 
+failed_to_read_symlink = "Não foi possível ler o symlink `%{path}`: %{err}"
+failed_to_symlink = "Não foi possível criar o symlink de `%{src}` para `%{dst}`: %{err}"
+cannot_symlink_destination_exists = "Não é possível criar o symlink `%{path}`: o destino já existe"
+failed_to_remove_symlink = "Não foi possível remover o symlink `%{path}`: %{err}"
+failed_to_create_directory = "Não foi possível criar o diretório `%{path}`: %{err}"
+
 [dry-run]
 ignoring_x_already_exists = "A ignorar `%{x}` porque ele já existe"
 symlinking_x_to_y = "A fazer o symlink do `%{x}` para `%{y}`"
