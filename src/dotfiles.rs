@@ -323,12 +323,10 @@ impl Dotfile {
 pub struct DotfileIter(fileops::DirWalk);
 
 impl Iterator for DotfileIter {
-    type Item = Dotfile;
+    type Item = Result<Dotfile, String>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let curr_file = self.0.next()?;
-        let dotfile = Dotfile::try_from(curr_file).unwrap();
-        Some(dotfile)
+        Some(self.0.next()?.and_then(Dotfile::try_from))
     }
 }
 

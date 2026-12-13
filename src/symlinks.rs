@@ -200,8 +200,14 @@ impl<'a> SymlinkHandler<'a> {
 
         // iterates over every file inside dotfiles/Config and determines their symlink status
         for f in fileops::DirWalk::new(configs_dir) {
+            let f = match f.and_then(Dotfile::try_from) {
+                Ok(f) => f,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return false;
+                }
+            };
             // skip group directories otherwise it would try to link dotfiles/Configs/Groups to the users home
-            let f = Dotfile::try_from(f).unwrap();
             if f.path == f.group_path {
                 continue;
             }
@@ -440,6 +446,13 @@ impl<'a> SymlinkHandler<'a> {
             let group = Dotfile::try_from(self.dotfiles_dir.join("Configs").join(group)).unwrap();
             if group.path.exists() {
                 for f in group.try_iter().unwrap() {
+                    let f = match f {
+                        Ok(f) => f,
+                        Err(err) => {
+                            eprintln!("{err}");
+                            return;
+                        }
+                    };
                     let f_target = f.to_target_path().unwrap();
 
                     // if there's a symlink in this path or its parents, we take it and put it in the "to be removed" bucket
@@ -474,7 +487,7 @@ impl<'a> SymlinkHandler<'a> {
             .unwrap();
 
             for file in fileops::DirWalk::new(&file.group_path) {
-                let Ok(dotfile) = Dotfile::try_from(file) else {
+                let Ok(dotfile) = file.and_then(Dotfile::try_from) else {
                     continue;
                 };
                 added_files.insert(dotfile);
@@ -521,10 +534,10 @@ impl<'a> SymlinkHandler<'a> {
                 continue;
             }
 
-            group
-                .try_iter()
-                .unwrap()
-                .for_each(|f| remove_symlink(dry_run, &f.path));
+            group.try_iter().unwrap().for_each(|f| match f {
+                Ok(f) => remove_symlink(dry_run, &f.path),
+                Err(err) => eprintln!("{err}"),
+            });
         }
     }
 }
