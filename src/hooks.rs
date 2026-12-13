@@ -254,8 +254,7 @@ pub fn set_cmd(
     }
 
     let run_deploy_steps = |stages: DeployStages, group: String| -> Result<(), ExitCode> {
-        if exclude.contains(&group)
-        {
+        if exclude.contains(&group) {
             return Ok(());
         }
 
