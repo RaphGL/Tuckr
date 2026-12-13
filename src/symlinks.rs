@@ -177,7 +177,20 @@ fn remove_symlink(dry_run: bool, file: &Path) -> Result<(), ExitCode> {
         );
         return Ok(());
     }
-    fs::remove_file(&target_dotfile).map_err(|err| {
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::fs::FileTypeExt;
+        fs::symlink_metadata(&target_dotfile).and_then(|metadata| {
+            if metadata.file_type().is_symlink_dir() {
+                fs::remove_dir(&target_dotfile)
+            } else {
+                fs::remove_file(&target_dotfile)
+            }
+        })
+    };
+    #[cfg(not(windows))]
+    let result = fs::remove_file(&target_dotfile);
+    result.map_err(|err| {
         eprintln!(
             "{}",
             t!(

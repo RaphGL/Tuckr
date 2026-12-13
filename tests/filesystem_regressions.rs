@@ -35,6 +35,29 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn removing_directory_link_preserves_source_contents() {
+    let f = Fixture::new("remove-directory-link");
+    let source = f.0.join("dotfiles/Configs/app/nested");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("file"), "content").unwrap();
+    let add = f.command(&["add", "app"]);
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+
+    let remove = f.command(&["rm", "app"]);
+    assert!(
+        remove.status.success(),
+        "{}",
+        String::from_utf8_lossy(&remove.stderr)
+    );
+    assert!(fs::symlink_metadata(f.0.join("target/nested")).is_err());
+    assert_eq!(fs::read_to_string(source.join("file")).unwrap(), "content");
+}
+
+#[test]
 fn default_add_links_nested_directory_without_order_dependent_failure() {
     let f = Fixture::new("nested-links");
     let dir = f.0.join("dotfiles/Configs/app/nested/deep");
