@@ -196,6 +196,10 @@ pub fn decrypt_cmd(ctx: &Context, groups: &[String], exclude: &[String]) -> Resu
 
         let group_dir = handler.dotfiles_dir.join("Secrets").join(&group.group_path);
         for secret in DirWalk::new(&group_dir) {
+            let secret = secret.map_err(|err| {
+                eprintln!("{err}");
+                ExitCode::FAILURE
+            })?;
             if secret.is_dir() {
                 continue;
             }

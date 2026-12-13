@@ -55,6 +55,16 @@ group_contains_invalid_char = " el grupo `%{group}` tiene un caracter inválido:
 group_name_is_invalid = "`%{group}` es un nombre inválido para un grupo"
 group_contains_control_chars = "el grupo `%{group}` contiene caracteres de control"
 
+failed_to_read_directory = "No se pudo leer el directorio `%{path}`: %{err}"
+
+failed_to_inspect = "No se pudo inspeccionar `%{path}`: %{err}"
+failed_to_create_backup_directory = "No se pudo crear el directorio de copia de seguridad `%{path}`: %{err}"
+failed_to_back_up = "No se pudo hacer una copia de seguridad de `%{path}`: %{err}"
+failed_to_restore = "No se pudo restaurar `%{path}`; el original permanece en `%{backup}`: %{err}"
+failed_to_move = "No se pudo mover `%{src}` a `%{dst}`: %{err}"
+failed_to_remove_backup = "No se pudo eliminar la copia de seguridad `%{path}`: %{err}"
+failed_to_remove = "No se pudo eliminar `%{path}`: %{err}"
+
 [dry-run]
 ignoring_x_already_exists = "Ignorando `%{x}` porque ya existe"
 symlinking_x_to_y = "Enlazando `%{x}` a `%{y}`"
