@@ -113,6 +113,23 @@ impl DirWalk {
         walk
     }
 
+    pub fn for_groups(dir_path: impl AsRef<Path>, groups: &[String]) -> Self {
+        let mut walk = Self::new(dir_path);
+        walk.queue.retain(|path| {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                return false;
+            };
+            groups.iter().any(|group| {
+                if dotfiles::get_group_target(group).is_some() {
+                    name == group
+                } else {
+                    dotfiles::group_without_target(name) == group
+                }
+            })
+        });
+        walk
+    }
+
     fn read_directory(&mut self, path: &Path) {
         let result = (|| -> std::io::Result<()> {
             for entry in fs::read_dir(path)? {

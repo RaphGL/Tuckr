@@ -254,18 +254,12 @@ impl Dotfile {
     /// Converts a path string from dotfiles/Configs to where they should be
     /// deployed on $TUCKR_TARGET
     pub fn to_target_path(&self) -> Result<PathBuf, String> {
-        let dotfiles_configs_path =
-            get_dotfiles_path(get_dotfile_profile_from_path(&self.path))?.join("Configs");
+        let target_dir = get_dotfiles_target_dir_path()?;
+        self.to_target_path_with_root(&target_dir)
+    }
 
-        let group_path = {
-            let dotfile_path = self.path.strip_prefix(dotfiles_configs_path).unwrap();
-            let mut dotfile_path_components = dotfile_path.components();
-
-            match dotfile_path_components.next() {
-                Some(_) => dotfile_path_components.as_path(),
-                None => dotfile_path,
-            }
-        };
+    pub(crate) fn to_target_path_with_root(&self, target_dir: &Path) -> Result<PathBuf, String> {
+        let group_path = self.path.strip_prefix(&self.group_path).unwrap();
 
         // If we have a path component that starts with `^` it means that it will start from
         // the root, if it starts with `%` then it is expanded from an environment variable.
@@ -303,7 +297,7 @@ impl Dotfile {
         }
 
         if target_path.components().count() == 0 {
-            target_path = get_dotfiles_target_dir_path()?.join(group_path);
+            target_path = target_dir.join(group_path);
         }
 
         Ok(target_path)

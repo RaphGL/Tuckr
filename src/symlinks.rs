@@ -208,11 +208,16 @@ struct SymlinkHandler<'a> {
     symlinked: HashCache,     // dotfiles that have been symlinked from Dotfiles/Configs
     not_symlinked: HashCache, // dotfiles that haven't been symlinked to $TUCKR_TARGET yet
     not_owned: HashCache, // dotfiles that are symlinks but points somewhere outside of their respective Dotfiles/Configs's group dir
+    scope: Option<Vec<String>>,
 }
 
 impl<'a> SymlinkHandler<'a> {
     /// Initializes SymlinkHandler and fills it dotfiles' status information
     fn try_new(ctx: &'a Context) -> Result<Self, ExitCode> {
+        Self::try_new_scoped(ctx, None)
+    }
+
+    fn try_new_scoped(ctx: &'a Context, scope: Option<&[String]>) -> Result<Self, ExitCode> {
         let dotfiles_dir = match dotfiles::get_dotfiles_path(ctx.profile.clone()) {
             Ok(dir) => dir,
             Err(e) => {
@@ -232,6 +237,7 @@ impl<'a> SymlinkHandler<'a> {
             symlinked: HashCache::new(),
             not_symlinked: HashCache::new(),
             not_owned: HashCache::new(),
+            scope: scope.map(<[String]>::to_vec),
         };
 
         // this fills the symlinker with dotfile status information
@@ -262,7 +268,18 @@ impl<'a> SymlinkHandler<'a> {
             return false;
         }
 
-        for f in fileops::DirWalk::new(&configs_dir) {
+        let target_root = match dotfiles::get_dotfiles_target_dir_path() {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("{err}");
+                return false;
+            }
+        };
+        let walk = match &self.scope {
+            Some(groups) => fileops::DirWalk::for_groups(&configs_dir, groups),
+            None => fileops::DirWalk::new(&configs_dir),
+        };
+        for f in walk {
             let f = match f {
                 Ok(path) => path,
                 Err(err) => {
@@ -270,18 +287,24 @@ impl<'a> SymlinkHandler<'a> {
                     return false;
                 }
             };
-            let f = match Dotfile::try_from(f) {
-                Ok(f) => f,
-                Err(err) => {
-                    eprintln!("{err}");
-                    return false;
-                }
+            let Some(group) = f
+                .strip_prefix(&configs_dir)
+                .ok()
+                .and_then(|p| p.components().next())
+            else {
+                continue;
+            };
+            let group_path = configs_dir.join(group.as_os_str());
+            let f = Dotfile {
+                group_name: group.as_os_str().to_string_lossy().into_owned(),
+                group_path,
+                path: f,
             };
             if f.path == f.group_path {
                 continue;
             }
 
-            let target = match f.to_target_path() {
+            let target = match f.to_target_path_with_root(&target_root) {
                 Ok(target) => target,
                 Err(err) => {
                     eprintln!("{}", err.red());
@@ -334,15 +357,8 @@ impl<'a> SymlinkHandler<'a> {
         // shallow symlinking: only symlinking files/directories that don't exist already
         fn canonicalize_groups(groups: &mut HashCache) {
             for files in groups.values_mut() {
-                let files_copy = files.clone();
-
-                for file in &files_copy {
-                    for file2 in &files_copy {
-                        if file2.path != file.path && file2.path.starts_with(&file.path) {
-                            files.remove(file2);
-                        }
-                    }
-                }
+                let paths: HashSet<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+                files.retain(|file| !file.path.ancestors().skip(1).any(|p| paths.contains(p)));
             }
         }
 
@@ -355,15 +371,8 @@ impl<'a> SymlinkHandler<'a> {
                 continue;
             };
 
-            let unsymlinked_group_copy = unsymlinked_group.clone();
-
-            for file1 in files {
-                for file2 in unsymlinked_group_copy.iter() {
-                    if file2.path.starts_with(&file1.path) {
-                        unsymlinked_group.remove(file2);
-                    }
-                }
-            }
+            let paths: HashSet<&Path> = files.iter().map(|f| f.path.as_path()).collect();
+            unsymlinked_group.retain(|file| !file.path.ancestors().any(|p| paths.contains(p)));
         }
 
         canonicalize_groups(&mut self.symlinked);
@@ -724,7 +733,8 @@ pub fn add_cmd(
         }
     }
 
-    let mut sym = SymlinkHandler::try_new(ctx)?;
+    let scope = (!groups.iter().any(|g| g == "*")).then_some(groups);
+    let mut sym = SymlinkHandler::try_new_scoped(ctx, scope)?;
 
     fn add_group(
         ctx: &Context,

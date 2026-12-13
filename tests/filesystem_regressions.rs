@@ -73,6 +73,39 @@ fn reports_failed_symlink_with_both_paths_and_failure_status() {
 }
 
 #[test]
+fn missing_variable_in_unrelated_group_does_not_block_status_or_remove() {
+    let f = Fixture::new("missing-variable");
+    let good = f.0.join("dotfiles/Configs/good");
+    let bad = f.0.join("dotfiles/Configs/bad/%TUCKR_TEST_MISSING_TARGET");
+    fs::create_dir_all(&good).unwrap();
+    fs::create_dir_all(&bad).unwrap();
+    fs::write(good.join("file"), "content").unwrap();
+    fs::write(bad.join("file"), "bad").unwrap();
+
+    let add = f.command(&["add", "good"]);
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let status = f.command(&["status"]);
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    assert!(String::from_utf8_lossy(&status.stdout).contains("good"));
+    assert!(String::from_utf8_lossy(&status.stderr).contains("TUCKR_TEST_MISSING_TARGET"));
+    let remove = f.command(&["rm", "good"]);
+    assert!(
+        remove.status.success(),
+        "{}",
+        String::from_utf8_lossy(&remove.stderr)
+    );
+    assert!(!f.0.join("target/file").exists());
+}
+
+#[test]
 fn pop_preserves_unreadable_directory_on_walk_failure() {
     let f = Fixture::new("pop-unreadable");
     let directory = f.0.join("dotfiles/Configs/app/unreadable");
