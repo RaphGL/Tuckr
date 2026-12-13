@@ -56,6 +56,14 @@ group_contains_control_chars = "o grupo `%{group}` contém caracteres de control
 
 failed_to_read_directory = "Não foi possível ler o diretório `%{path}`: %{err}"
 
+failed_to_inspect = "Não foi possível inspecionar `%{path}`: %{err}"
+failed_to_create_backup_directory = "Não foi possível criar o diretório de backup `%{path}`: %{err}"
+failed_to_back_up = "Não foi possível fazer backup de `%{path}`: %{err}"
+failed_to_restore = "Não foi possível restaurar `%{path}`; o original permanece em `%{backup}`: %{err}"
+failed_to_move = "Não foi possível mover `%{src}` para `%{dst}`: %{err}"
+failed_to_remove_backup = "Não foi possível remover o backup `%{path}`: %{err}"
+failed_to_remove = "Não foi possível remover `%{path}`: %{err}"
+
 [dry-run]
 ignoring_x_already_exists = "A ignorar `%{x}` porque ele já existe"
 symlinking_x_to_y = "A fazer o symlink do `%{x}` para `%{y}`"

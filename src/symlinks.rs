@@ -619,12 +619,105 @@ pub fn add_cmd(
             status_group: &HashCache,
             adopt: bool,
             dry_run: bool,
-        ) {
+        ) -> Result<(), ExitCode> {
             let group = status_group.get(group);
-            let Some(group_files) = group else { return };
+            let Some(group_files) = group else {
+                return Ok(());
+            };
 
             for file in group_files {
                 let target_file = file.to_target_path().unwrap();
+                match fs::symlink_metadata(&target_file) {
+                    Ok(_) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(err) => {
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_inspect",
+                                path = target_file.display(),
+                                err = err
+                            )
+                        );
+                        return Err(ExitCode::FAILURE);
+                    }
+                }
+
+                if adopt && !dry_run {
+                    let parent = file.path.parent().unwrap();
+                    let mut suffix = 0;
+                    let backup_dir = loop {
+                        let path =
+                            parent.join(format!(".tuckr-adopt-{}-{suffix}", std::process::id()));
+                        match fs::create_dir(&path) {
+                            Ok(()) => break path,
+                            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                                suffix += 1
+                            }
+                            Err(err) => {
+                                eprintln!(
+                                    "{}",
+                                    t!(
+                                        "errors.failed_to_create_backup_directory",
+                                        path = path.display(),
+                                        err = err
+                                    )
+                                );
+                                return Err(ExitCode::FAILURE);
+                            }
+                        }
+                    };
+                    let backup = backup_dir.join("original");
+                    if let Err(err) = fs::rename(&file.path, &backup) {
+                        let _ = fs::remove_dir(&backup_dir);
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_back_up",
+                                path = file.path.display(),
+                                err = err
+                            )
+                        );
+                        return Err(ExitCode::FAILURE);
+                    }
+                    if let Err(err) = fs::rename(&target_file, &file.path) {
+                        if let Err(restore_err) = fs::rename(&backup, &file.path) {
+                            eprintln!(
+                                "{}",
+                                t!(
+                                    "errors.failed_to_restore",
+                                    path = file.path.display(),
+                                    backup = backup.display(),
+                                    err = restore_err
+                                )
+                            );
+                        } else {
+                            let _ = fs::remove_dir(&backup_dir);
+                        }
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_move",
+                                src = target_file.display(),
+                                dst = file.path.display(),
+                                err = err
+                            )
+                        );
+                        return Err(ExitCode::FAILURE);
+                    }
+                    fs::remove_dir_all(&backup_dir).map_err(|err| {
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_remove_backup",
+                                path = backup_dir.display(),
+                                err = err
+                            )
+                        );
+                        ExitCode::FAILURE
+                    })?;
+                    continue;
+                }
 
                 let deleted_file = if adopt { &file.path } else { &target_file };
 
@@ -633,10 +726,30 @@ pub fn add_cmd(
                         "{}",
                         t!("dry-run.removing_x", x = deleted_file.display()).red()
                     );
+                } else if deleted_file.is_symlink() || deleted_file.is_file() {
+                    fs::remove_file(deleted_file).map_err(|err| {
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_remove",
+                                path = deleted_file.display(),
+                                err = err
+                            )
+                        );
+                        ExitCode::FAILURE
+                    })?;
                 } else if deleted_file.is_dir() {
-                    fs::remove_dir_all(deleted_file).unwrap();
-                } else if deleted_file.is_file() {
-                    fs::remove_file(deleted_file).unwrap();
+                    fs::remove_dir_all(deleted_file).map_err(|err| {
+                        eprintln!(
+                            "{}",
+                            t!(
+                                "errors.failed_to_remove",
+                                path = deleted_file.display(),
+                                err = err
+                            )
+                        );
+                        ExitCode::FAILURE
+                    })?;
                 }
 
                 if adopt {
@@ -650,23 +763,22 @@ pub fn add_cmd(
                             )
                             .yellow()
                         );
-                    } else {
-                        fs::rename(target_file, &file.path).unwrap();
                     }
                 }
             }
+            Ok(())
         }
 
         // Symlink dotfile by force
         if force {
-            remove_files_and_decide_if_adopt(group, &sym.not_owned, false, ctx.dry_run);
-            remove_files_and_decide_if_adopt(group, &sym.not_symlinked, false, ctx.dry_run);
+            remove_files_and_decide_if_adopt(group, &sym.not_owned, false, ctx.dry_run)?;
+            remove_files_and_decide_if_adopt(group, &sym.not_symlinked, false, ctx.dry_run)?;
         }
 
         // Discard dotfile and adopt the conflicting dotfile
         if adopt {
-            remove_files_and_decide_if_adopt(group, &sym.not_owned, true, ctx.dry_run);
-            remove_files_and_decide_if_adopt(group, &sym.not_symlinked, true, ctx.dry_run);
+            remove_files_and_decide_if_adopt(group, &sym.not_owned, true, ctx.dry_run)?;
+            remove_files_and_decide_if_adopt(group, &sym.not_symlinked, true, ctx.dry_run)?;
         }
 
         sym.add(ctx.dry_run, only_files, group)

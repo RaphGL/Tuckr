@@ -51,3 +51,26 @@ fn pop_preserves_unreadable_directory_on_walk_failure() {
         "content"
     );
 }
+
+#[test]
+fn adopt_preserves_unconflicted_source_files() {
+    let f = Fixture::new("adopt-mixed");
+    let source = f.0.join("dotfiles/Configs/app");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("conflict"), "original").unwrap();
+    fs::write(source.join("new"), "new").unwrap();
+    fs::write(f.0.join("target/conflict"), "adopted").unwrap();
+
+    let output = f.command(&["add", "--adopt", "--assume-yes", "app"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("conflict")).unwrap(),
+        "adopted"
+    );
+    assert_eq!(fs::read_to_string(source.join("new")).unwrap(), "new");
+    assert_eq!(fs::read_to_string(f.0.join("target/new")).unwrap(), "new");
+}
