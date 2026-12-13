@@ -83,8 +83,17 @@ fn execute_script(group: &str, script: &Path) -> Result<(), ExitCode> {
     let mut output = match command.spawn() {
         Ok(output) => output,
         Err(e) => {
-            eprintln!("{}", format!("Failed to run `{}`. Make sure the file is executable and has the correct permissions.", script.display()).red());
-            eprintln!("{e}");
+            eprintln!(
+                "{}",
+                t!(
+                    "errors.failed_to_run_hook",
+                    path = script.display(),
+                    err = e
+                )
+            );
+            if e.kind() == std::io::ErrorKind::NotFound {
+                eprintln!("{}", t!("errors.check_hook_interpreter_exists"));
+            }
             return Err(ExitCode::FAILURE);
         }
     };
@@ -179,15 +188,44 @@ fn run_set_hook(ctx: &Context, group: &str, hook_type: DeployStep) -> Result<(),
     if !group_dir.exists() {
         return Ok(());
     }
-    std::env::set_current_dir(&group_dir).unwrap();
+    std::env::set_current_dir(&group_dir).map_err(|err| {
+        eprintln!(
+            "{}",
+            t!(
+                "errors.failed_to_enter_hook_directory",
+                path = group_dir.display(),
+                err = err
+            )
+        );
+        ExitCode::FAILURE
+    })?;
 
-    let Ok(group_dir) = fs::read_dir(group_dir) else {
-        eprintln!("{}", t!("errors.could_not_read_hooks").red());
-        return Err(ReturnCode::NoSetupFolder.into());
-    };
+    let entries = fs::read_dir(&group_dir).map_err(|err| {
+        eprintln!(
+            "{}",
+            t!(
+                "errors.failed_to_read_hook_directory",
+                path = group_dir.display(),
+                err = err
+            )
+        );
+        ExitCode::FAILURE
+    })?;
 
-    for file in group_dir {
-        let file = file.unwrap().path();
+    for file in entries {
+        let file = file
+            .map_err(|err| {
+                eprintln!(
+                    "{}",
+                    t!(
+                        "errors.failed_to_read_entry",
+                        path = group_dir.display(),
+                        err = err
+                    )
+                );
+                ExitCode::FAILURE
+            })?
+            .path();
         let filename = file.file_name().unwrap().to_str().unwrap();
 
         // make sure it will only run for their specific hooks
@@ -254,8 +292,7 @@ pub fn set_cmd(
     }
 
     let run_deploy_steps = |stages: DeployStages, group: String| -> Result<(), ExitCode> {
-        if exclude.contains(&group)
-        {
+        if exclude.contains(&group) {
             return Ok(());
         }
 
@@ -323,9 +360,12 @@ pub fn set_cmd(
     let get_symbol = |success: bool| -> &str { if success { &true_symbol } else { &false_symbol } };
 
     let mut hooks_summary: Vec<RunStatus> = Vec::new();
+    let mut failed = false;
     for group in &groups {
+        let succeeded = run_deploy_steps(DeployStages::new(), group.clone()).is_ok();
+        failed |= !succeeded;
         hooks_summary.push(RunStatus {
-            succeeded: get_symbol(run_deploy_steps(DeployStages::new(), group.clone()).is_ok()),
+            succeeded: get_symbol(succeeded),
             group: group.clone(),
         })
     }
@@ -343,7 +383,11 @@ pub fn set_cmd(
         println!("{hooks_list}");
     }
 
-    Ok(())
+    if failed {
+        Err(ExitCode::FAILURE)
+    } else {
+        Ok(())
+    }
 }
 
 /// Runs cleanup hooks for groups and then removes all their symlinks
